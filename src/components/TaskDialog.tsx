@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Task, Priority, TaskStatus } from '@/types/task';
+import { useState, useEffect } from 'react';
+import { Task, Priority, TaskStatus, TeamMember } from '@/types/task';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -13,26 +13,41 @@ interface TaskDialogProps {
   onSubmit: (task: Omit<Task, 'id' | 'createdAt'>) => void;
   editTask?: Task | null;
   onUpdate?: (id: string, updates: Partial<Task>) => void;
+  teamMembers?: TeamMember[];
 }
 
-export function TaskDialog({ open, onClose, onSubmit, editTask, onUpdate }: TaskDialogProps) {
-  const [title, setTitle] = useState(editTask?.title || '');
-  const [description, setDescription] = useState(editTask?.description || '');
-  const [priority, setPriority] = useState<Priority>(editTask?.priority || 'medium');
-  const [status, setStatus] = useState<TaskStatus>(editTask?.status || 'todo');
-  const [deadline, setDeadline] = useState(editTask?.deadline || new Date().toISOString().split('T')[0]);
+export function TaskDialog({ open, onClose, onSubmit, editTask, onUpdate, teamMembers }: TaskDialogProps) {
+  const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
+  const [priority, setPriority] = useState<Priority>('medium');
+  const [status, setStatus] = useState<TaskStatus>('todo');
+  const [deadline, setDeadline] = useState(new Date().toISOString().split('T')[0]);
+  const [assignedTo, setAssignedTo] = useState<string>('');
+
+  useEffect(() => {
+    if (editTask) {
+      setTitle(editTask.title);
+      setDescription(editTask.description);
+      setPriority(editTask.priority);
+      setStatus(editTask.status);
+      setDeadline(editTask.deadline);
+      setAssignedTo(editTask.assignedTo || '');
+    } else {
+      setTitle(''); setDescription(''); setPriority('medium'); setStatus('todo');
+      setDeadline(new Date().toISOString().split('T')[0]); setAssignedTo('');
+    }
+  }, [editTask, open]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) return;
 
     if (editTask && onUpdate) {
-      onUpdate(editTask.id, { title, description, priority, status, deadline });
+      onUpdate(editTask.id, { title, description, priority, status, deadline, assignedTo: assignedTo || undefined });
     } else {
-      onSubmit({ title, description, priority, status, deadline });
+      onSubmit({ title, description, priority, status, deadline, assignedTo: assignedTo || undefined });
     }
     onClose();
-    setTitle(''); setDescription(''); setPriority('medium'); setStatus('todo');
   };
 
   return (
@@ -78,6 +93,19 @@ export function TaskDialog({ open, onClose, onSubmit, editTask, onUpdate }: Task
             <Label htmlFor="deadline">Deadline</Label>
             <Input id="deadline" type="date" value={deadline} onChange={e => setDeadline(e.target.value)} className="mt-1.5" />
           </div>
+          {teamMembers && teamMembers.length > 0 && (
+            <div>
+              <Label>Assign To</Label>
+              <Select value={assignedTo} onValueChange={setAssignedTo}>
+                <SelectTrigger className="mt-1.5"><SelectValue placeholder="Select member" /></SelectTrigger>
+                <SelectContent>
+                  {teamMembers.map(m => (
+                    <SelectItem key={m.id} value={m.id}>{m.name}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
           <div className="flex justify-end gap-2 pt-2">
             <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
             <Button type="submit">{editTask ? 'Update' : 'Create Task'}</Button>
