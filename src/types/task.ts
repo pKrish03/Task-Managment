@@ -9,4 +9,22 @@ export interface Task {
   status: TaskStatus;
   deadline: string;
   createdAt: string;
+  assignedTo?: string;
+}
+
+export interface TeamMember {
+  id: string;
+  name: string;
+  email: string;
+  role: 'admin' | 'member';
+  avatar?: string;
+}
+
+export interface User {
+  id: string;
+  name: string;
+  email: string;
+  role: 'admin' | 'member';
+  avatar?: string;
+  createdAt: string;
 }
