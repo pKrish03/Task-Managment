@@ -1,28 +1,8 @@
 import React, { createContext, useContext, useState, useMemo, useCallback, useEffect } from 'react';
 import { Task, Priority, TaskStatus, TeamMember } from '@/types/task';
 import { useAuth } from './AuthContext';
-
-const TASKS_KEY = 'wappzo-tasks';
-const TEAM_KEY = 'wappzo-team';
-
-const DEFAULT_TEAM: TeamMember[] = [
-  { id: '1', name: 'Hirav Patel', email: 'hirav@wappzo.com', role: 'admin' },
-  { id: '2', name: 'Krish Patel', email: 'krish@wappzo.com', role: 'member' },
-  { id: '3', name: 'Riya Shah', email: 'riya@wappzo.com', role: 'member' },
-  { id: '4', name: 'Arjun Mehta', email: 'arjun@wappzo.com', role: 'member' },
-  { id: '5', name: 'Neha Desai', email: 'neha@wappzo.com', role: 'member' },
-];
-
-const DEFAULT_TASKS: Task[] = [
-  { id: '1', title: 'Design system architecture', description: 'Create component library with consistent tokens', priority: 'high', status: 'done', deadline: '2026-02-20', createdAt: '2026-02-15', assignedTo: '2' },
-  { id: '2', title: 'Implement authentication flow', description: 'Set up login, signup and session management', priority: 'high', status: 'in_progress', deadline: '2026-02-25', createdAt: '2026-02-16', assignedTo: '2' },
-  { id: '3', title: 'Build dashboard analytics', description: 'Charts and progress tracking for team metrics', priority: 'medium', status: 'todo', deadline: '2026-02-28', createdAt: '2026-02-17', assignedTo: '3' },
-  { id: '4', title: 'Write unit tests', description: 'Add test coverage for core business logic', priority: 'low', status: 'todo', deadline: '2026-03-05', createdAt: '2026-02-18', assignedTo: '4' },
-  { id: '5', title: 'API integration layer', description: 'Connect frontend to backend endpoints', priority: 'medium', status: 'in_progress', deadline: '2026-02-27', createdAt: '2026-02-17', assignedTo: '1' },
-  { id: '6', title: 'Mobile responsive polish', description: 'Ensure all views work on mobile devices', priority: 'low', status: 'todo', deadline: '2026-03-10', createdAt: '2026-02-19', assignedTo: '5' },
-  { id: '7', title: 'Client presentation deck', description: 'Prepare slides for project showcase', priority: 'high', status: 'todo', deadline: '2026-02-24', createdAt: '2026-02-20', assignedTo: '3' },
-  { id: '8', title: 'Database optimization', description: 'Improve query performance for reports', priority: 'medium', status: 'done', deadline: '2026-02-18', createdAt: '2026-02-10', assignedTo: '1' },
-];
+import { ref, set, onValue, push, update, remove, get } from 'firebase/database';
+import { db } from '@/lib/firebase';
 
 interface TaskContextType {
   tasks: Task[];
@@ -44,38 +24,73 @@ interface TaskContextType {
 const TaskContext = createContext<TaskContextType | null>(null);
 
 export function TaskProvider({ children }: { children: React.ReactNode }) {
-  const [tasks, setTasks] = useState<Task[]>(() => {
-    const saved = localStorage.getItem(TASKS_KEY);
-    return saved ? JSON.parse(saved) : DEFAULT_TASKS;
-  });
-  const [team] = useState<TeamMember[]>(() => {
-    const saved = localStorage.getItem(TEAM_KEY);
-    return saved ? JSON.parse(saved) : DEFAULT_TEAM;
-  });
+  const { user } = useAuth();
+  
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [team, setTeam] = useState<TeamMember[]>([]);
   const [search, setSearch] = useState('');
   const [filterPriority, setFilterPriority] = useState<Priority | 'all'>('all');
   const [filterStatus, setFilterStatus] = useState<TaskStatus | 'all'>('all');
   const [activities, setActivities] = useState<{ action: string; task: string; time: string }[]>([]);
 
+  // Firebase real-time listener for team members
   useEffect(() => {
-    localStorage.setItem(TASKS_KEY, JSON.stringify(tasks));
-  }, [tasks]);
+    const usersRef = ref(db, 'users');
+    const unsubscribeTeam = onValue(usersRef, (snapshot) => {
+      const fetched: TeamMember[] = [];
+      snapshot.forEach((childSnapshot) => {
+        const data = childSnapshot.val();
+        fetched.push({
+          id: childSnapshot.key as string,
+          name: data.name,
+          email: data.email,
+          role: data.role
+        });
+      });
+      setTeam(fetched);
+    });
 
-  const addTask = useCallback((task: Omit<Task, 'id' | 'createdAt'>) => {
-    const newTask = { ...task, id: Date.now().toString(), createdAt: new Date().toISOString().split('T')[0] };
-    setTasks(prev => [...prev, newTask]);
-    setActivities(prev => [{ action: 'Created', task: task.title, time: new Date().toLocaleTimeString() }, ...prev].slice(0, 10));
+    return () => unsubscribeTeam();
   }, []);
 
-  const updateTask = useCallback((id: string, updates: Partial<Task>) => {
-    setTasks(prev => prev.map(t => t.id === id ? { ...t, ...updates } : t));
+  // Firebase real-time listener for tasks
+  useEffect(() => {
+    const tasksRef = ref(db, 'tasks');
+    const unsubscribe = onValue(tasksRef, (snapshot) => {
+      const fetched: Task[] = [];
+      snapshot.forEach((childSnapshot) => {
+        const data = childSnapshot.val();
+        // If user is admin, show all tasks. Otherwise show only own tasks
+        if (user?.role === 'admin' || data.userId === user?.id) {
+          fetched.push({ id: childSnapshot.key as string, ...data });
+        }
+      });
+      setTasks(fetched);
+    });
+
+    return () => unsubscribe();
+  }, [user]);
+
+  const addTask = useCallback(async (task: Omit<Task, 'id' | 'createdAt'>) => {
+    if (!user) return;
+    const tasksRef = ref(db, 'tasks');
+    const newTaskRef = push(tasksRef);
+    // Filter out undefined values for Firebase
+    const taskData = { ...task };
+    if (!taskData.assignedTo) delete taskData.assignedTo;
+    await set(newTaskRef, { ...taskData, userId: user.id, createdAt: new Date().toISOString().split('T')[0] });
+    setActivities(prev => [{ action: 'Created', task: task.title, time: new Date().toLocaleTimeString() }, ...prev].slice(0, 10));
+  }, [user]);
+
+  const updateTask = useCallback(async (id: string, updates: Partial<Task>) => {
+    await update(ref(db, 'tasks/' + id), updates);
     const taskName = tasks.find(t => t.id === id)?.title || '';
     setActivities(prev => [{ action: 'Updated', task: taskName, time: new Date().toLocaleTimeString() }, ...prev].slice(0, 10));
   }, [tasks]);
 
-  const deleteTask = useCallback((id: string) => {
+  const deleteTask = useCallback(async (id: string) => {
     const taskName = tasks.find(t => t.id === id)?.title || '';
-    setTasks(prev => prev.filter(t => t.id !== id));
+    await remove(ref(db, 'tasks/' + id));
     setActivities(prev => [{ action: 'Deleted', task: taskName, time: new Date().toLocaleTimeString() }, ...prev].slice(0, 10));
   }, [tasks]);
 
@@ -119,3 +134,4 @@ export function useTaskContext() {
   if (!ctx) throw new Error('useTaskContext must be used within TaskProvider');
   return ctx;
 }
+

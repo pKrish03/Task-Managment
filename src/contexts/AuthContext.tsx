@@ -1,4 +1,15 @@
+
 import React, { createContext, useContext, useState, useEffect } from 'react';
+import {
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+  onAuthStateChanged,
+  updateProfile as firebaseUpdateProfile,
+} from 'firebase/auth';
+import { ref, set, get, update, onValue } from 'firebase/database';
+import { auth, db, googleProvider } from '@/lib/firebase';
 import { User } from '@/types/task';
 
 interface AuthContextType {
@@ -8,98 +19,73 @@ interface AuthContextType {
   loginWithGoogle: () => Promise<void>;
   register: (name: string, email: string, password: string, role: 'admin' | 'member') => Promise<void>;
   logout: () => void;
-  updateProfile: (updates: Partial<User>) => void;
+  updateProfile: (updates: Partial<User>) => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType | null>(null);
-
-const USERS_KEY = 'wappzo-users';
-const SESSION_KEY = 'wappzo-session';
-
-function getStoredUsers(): (User & { password: string })[] {
-  const data = localStorage.getItem(USERS_KEY);
-  return data ? JSON.parse(data) : [];
-}
-
-function saveUsers(users: (User & { password: string })[]) {
-  localStorage.setItem(USERS_KEY, JSON.stringify(users));
-}
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
-    const sessionId = localStorage.getItem(SESSION_KEY);
-    if (sessionId) {
-      const users = getStoredUsers();
-      const found = users.find(u => u.id === sessionId);
-      if (found) {
-        const { password: _, ...userData } = found;
-        setUser(userData);
+    const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
+      if (firebaseUser) {
+        const userRef = ref(db, 'users/' + firebaseUser.uid);
+        const snapshot = await get(userRef);
+        if (snapshot.exists()) {
+          setUser(snapshot.val() as User);
+        }
+      } else {
+        setUser(null);
       }
-    }
-    setIsLoading(false);
+      setIsLoading(false);
+    });
+    return unsubscribe;
   }, []);
 
   const login = async (email: string, password: string) => {
-    const users = getStoredUsers();
-    const found = users.find(u => u.email === email && u.password === password);
-    if (!found) throw new Error('Invalid email or password');
-    const { password: _, ...userData } = found;
-    setUser(userData);
-    localStorage.setItem(SESSION_KEY, found.id);
+    await signInWithEmailAndPassword(auth, email, password);
   };
 
   const loginWithGoogle = async () => {
-    // Simulate Google login - in production, connect Firebase
-    const mockUser: User = {
-      id: 'google-' + Date.now(),
-      name: 'Google User',
-      email: 'user@gmail.com',
-      role: 'member',
-      createdAt: new Date().toISOString(),
-    };
-    const users = getStoredUsers();
-    users.push({ ...mockUser, password: '' });
-    saveUsers(users);
-    setUser(mockUser);
-    localStorage.setItem(SESSION_KEY, mockUser.id);
+    const result = await signInWithPopup(auth, googleProvider);
+    const fb = result.user;
+    const userRef = ref(db, 'users/' + fb.uid);
+    const snapshot = await get(userRef);
+    if (!snapshot.exists()) {
+      const newUser: User = {
+        id: fb.uid,
+        name: fb.displayName || 'Google User',
+        email: fb.email || '',
+        role: 'member',
+        createdAt: new Date().toISOString(),
+      };
+      await set(userRef, newUser);
+    }
   };
 
   const register = async (name: string, email: string, password: string, role: 'admin' | 'member') => {
-    const users = getStoredUsers();
-    if (users.find(u => u.email === email)) throw new Error('Email already registered');
-    const newUser = {
-      id: Date.now().toString(),
+    const result = await createUserWithEmailAndPassword(auth, email, password);
+    await firebaseUpdateProfile(result.user, { displayName: name });
+    const newUser: User = {
+      id: result.user.uid,
       name,
       email,
       role,
-      password,
       createdAt: new Date().toISOString(),
     };
-    users.push(newUser);
-    saveUsers(users);
-    const { password: _, ...userData } = newUser;
-    setUser(userData);
-    localStorage.setItem(SESSION_KEY, newUser.id);
+    await set(ref(db, 'users/' + result.user.uid), newUser);
+    setUser(newUser);
   };
 
-  const logout = () => {
-    setUser(null);
-    localStorage.removeItem(SESSION_KEY);
-  };
+  const logout = () => signOut(auth);
 
-  const updateProfile = (updates: Partial<User>) => {
+  const updateProfile = async (updates: Partial<User>) => {
     if (!user) return;
     const updated = { ...user, ...updates };
+    await update(ref(db, 'users/' + user.id), updates);
     setUser(updated);
-    const users = getStoredUsers();
-    const idx = users.findIndex(u => u.id === user.id);
-    if (idx !== -1) {
-      users[idx] = { ...users[idx], ...updates };
-      saveUsers(users);
-    }
   };
 
   return (
@@ -114,3 +100,4 @@ export function useAuth() {
   if (!ctx) throw new Error('useAuth must be used within AuthProvider');
   return ctx;
 }
+

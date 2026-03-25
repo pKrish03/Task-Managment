@@ -37,8 +37,9 @@ export function AppSidebar() {
             <LayoutDashboard className="h-5 w-5 text-primary-foreground" />
           </div>
           <div className="group-data-[collapsible=icon]:hidden">
-            <h1 className="font-heading text-base font-bold text-sidebar-foreground leading-none">Wappzo TaskPro</h1>
-            <p className="text-[11px] text-muted-foreground mt-0.5">Wappzo Infotech</p>
+            <h1 className="font-heading text-base font-bold text-sidebar-foreground leading-none">Task Management</h1>
+            <p className="text-[11px] text-muted-foreground mt-0.5">Task Management</p>
+
           </div>
         </div>
       </SidebarHeader>
